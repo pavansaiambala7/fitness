@@ -154,26 +154,29 @@ export default function RecommendationCard({ recommendation: rec, onRegenerate, 
             )}
             {rec.recommendation && <Typography variant="body1">{rec.recommendation}</Typography>}
             <Divider />
-            <Grid container spacing={2.5}>
-              <Grid item xs={12} md={6}>
-                <TextSection icon={<RestaurantIcon />} title="Diet guidance" text={rec.diet_guidance} color="#ff9800" />
+            {/* Box wrapper: Stack resets child margins, which breaks Grid's negative margin and overflows the card. */}
+            <Box>
+              <Grid container spacing={2.5}>
+                <Grid item xs={12} md={6}>
+                  <TextSection icon={<RestaurantIcon />} title="Diet guidance" text={rec.diet_guidance} color="#ff9800" />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                  <TextSection icon={<WaterDropIcon />} title="Hydration plan" text={rec.hydration_plan} color="#29b6f6" />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                  <ListSection icon={<TrendingUpIcon />} title="Improvements" items={rec.improvements} color="#4caf50" />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                  <ListSection icon={<LightbulbIcon />} title="Suggestions" items={rec.suggestions} color="#ffd54f" />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                  <ListSection icon={<HealthAndSafetyIcon />} title="Safety tips" items={rec.safety_tips} color="#ef5350" />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                  <ListSection icon={<EggIcon />} title="Nutrition tips" items={rec.nutrition_tips} color="#ffb74d" />
+                </Grid>
               </Grid>
-              <Grid item xs={12} md={6}>
-                <TextSection icon={<WaterDropIcon />} title="Hydration plan" text={rec.hydration_plan} color="#29b6f6" />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <ListSection icon={<TrendingUpIcon />} title="Improvements" items={rec.improvements} color="#4caf50" />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <ListSection icon={<LightbulbIcon />} title="Suggestions" items={rec.suggestions} color="#ffd54f" />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <ListSection icon={<HealthAndSafetyIcon />} title="Safety tips" items={rec.safety_tips} color="#ef5350" />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <ListSection icon={<EggIcon />} title="Nutrition tips" items={rec.nutrition_tips} color="#ffb74d" />
-              </Grid>
-            </Grid>
+            </Box>
             {!isFallback && onRegenerate && (
               <Box sx={{ textAlign: 'right' }}>{regenerateButton('Regenerate advice', { color: 'primary' })}</Box>
             )}

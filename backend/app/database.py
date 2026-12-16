@@ -62,6 +62,11 @@ def create_tables() -> None:
 _COLUMN_MIGRATIONS = (
     "ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS advice_source VARCHAR(20)",
     "ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS profile_snapshot JSONB",
+    # Advice saved before advice_source existed: label the generic fallback advice, which
+    # always opens with this exact sentence, so the UI can mark it as not personalised.
+    r"""UPDATE recommendations SET advice_source = 'fallback'
+        WHERE advice_source IS NULL AND status = 'READY'
+          AND recommendation ~ '^You completed [0-9]+ minutes of .+, burning [0-9]+ kcal \([0-9.]+ kcal/min\), which is (light|moderate|vigorous|extreme) intensity\.'""",
 )
 
 

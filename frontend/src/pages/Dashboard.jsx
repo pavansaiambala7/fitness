@@ -118,17 +118,19 @@ export default function Dashboard() {
                 </ToggleButton>
               ))}
             </ToggleButtonGroup>
-            <Grid container spacing={2} sx={{ opacity: statsLoading ? 0.6 : 1 }}>
-              <Grid item xs={12} lg={8}>
-                <StatsOverview stats={stats} />
+            <Box>
+              <Grid container spacing={2} sx={{ opacity: statsLoading ? 0.6 : 1 }}>
+                <Grid item xs={12} lg={8}>
+                  <StatsOverview stats={stats} />
+                </Grid>
+                <Grid item xs={12} sm={6} lg={4}>
+                  <Stack spacing={2} sx={{ height: '100%' }}>
+                    <StreakDisplay streak={stats.current_streak} />
+                    <CalorieGoalCard burned={stats.today_calories_burned} goal={stats.daily_calorie_goal} />
+                  </Stack>
+                </Grid>
               </Grid>
-              <Grid item xs={12} sm={6} lg={4}>
-                <Stack spacing={2} sx={{ height: '100%' }}>
-                  <StreakDisplay streak={stats.current_streak} />
-                  <CalorieGoalCard burned={stats.today_calories_burned} goal={stats.daily_calorie_goal} />
-                </Stack>
-              </Grid>
-            </Grid>
+            </Box>
 
             <Box>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
