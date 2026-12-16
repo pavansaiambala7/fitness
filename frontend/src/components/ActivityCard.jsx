@@ -1,4 +1,18 @@
-import { Avatar, Box, Card, CardActionArea, CardContent, Chip, CircularProgress, Stack, Typography } from '@mui/material';
+import {
+  Avatar,
+  Box,
+  Button,
+  Card,
+  CardActionArea,
+  CardActions,
+  CardContent,
+  Chip,
+  CircularProgress,
+  Stack,
+  Typography,
+} from '@mui/material';
+import EditIcon from '@mui/icons-material/Edit';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import AccessTimeIcon from '@mui/icons-material/AccessTime';
 import LocalFireDepartmentIcon from '@mui/icons-material/LocalFireDepartment';
 import { ActivityIcon, formatActivityType, formatDateTime, formatNumber } from '../utils/activity';
@@ -7,6 +21,7 @@ const STATUS_PROPS = {
   PENDING: { label: 'Coaching pending', color: 'warning' },
   READY: { label: 'Coaching ready', color: 'success' },
   FAILED: { label: 'Coaching failed', color: 'error' },
+  STALLED: { label: 'Coaching unavailable', color: 'error' },
 };
 
 export function StatusBadge({ status }) {
@@ -28,8 +43,10 @@ export function StatusBadge({ status }) {
  * @param {string} [props.status]  recommendation status; omit to hide the badge
  * @param {boolean} [props.showStatus]
  * @param {Function} [props.onClick]
+ * @param {Function} [props.onEdit]
+ * @param {Function} [props.onDelete]
  */
-export default function ActivityCard({ activity, status, showStatus = false, onClick }) {
+export default function ActivityCard({ activity, status, showStatus = false, onClick, onEdit, onDelete }) {
   const content = (
     <CardContent>
       <Stack direction="row" spacing={2} alignItems="center">
@@ -59,5 +76,23 @@ export default function ActivityCard({ activity, status, showStatus = false, onC
     </CardContent>
   );
 
-  return <Card>{onClick ? <CardActionArea onClick={onClick}>{content}</CardActionArea> : content}</Card>;
+  return (
+    <Card>
+      {onClick ? <CardActionArea onClick={onClick}>{content}</CardActionArea> : content}
+      {(onEdit || onDelete) && (
+        <CardActions sx={{ justifyContent: 'flex-end', pt: 0 }}>
+          {onEdit && (
+            <Button size="small" startIcon={<EditIcon />} onClick={onEdit}>
+              Edit
+            </Button>
+          )}
+          {onDelete && (
+            <Button size="small" color="error" startIcon={<DeleteOutlineIcon />} onClick={onDelete}>
+              Delete
+            </Button>
+          )}
+        </CardActions>
+      )}
+    </Card>
+  );
 }

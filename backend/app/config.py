@@ -28,6 +28,16 @@ class Settings(BaseSettings):
     rabbitmq_dlq: str = "activity.dlq"
     outbox_poll_interval_seconds: float = 2.0
 
+    # Activity validation
+    # Elite athletes peak around 20 kcal/min; anything above this is treated as a typo.
+    max_calories_per_minute: float = 25.0
+    # Allow a little clock skew between the browser and the server.
+    future_start_tolerance_minutes: int = 5
+
+    # Coaching regeneration: at most this many old recommendations are regenerated
+    # automatically when the profile changes (newest first).
+    max_profile_regenerations: int = 20
+
     # LLM
     gemini_api_key: Optional[str] = None
     gemini_model: str = "gemini-1.5-flash"

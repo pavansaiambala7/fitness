@@ -40,6 +40,7 @@ def calculate_metrics(state: CoachingState) -> dict[str, Any]:
     duration = int(activity["duration_minutes"])
     calories = int(activity["calories_burned"])
     weight = profile.get("weight_kg")
+    goal = profile.get("daily_calorie_goal")
 
     cpm = calories / duration if duration > 0 else 0.0
     if cpm < 5:
@@ -63,6 +64,10 @@ def calculate_metrics(state: CoachingState) -> dict[str, Any]:
         "carb_target_g": round(4 * weight) if weight else None,
         "hydration_ml": round(35 * weight + duration * 7) if weight else None,
         "exercise_fluid_ml": duration * 7,
+        "fitness_goal": profile.get("fitness_goal"),
+        "daily_calorie_goal": goal,
+        # Share of the daily calorie-burn goal this one session covers.
+        "calorie_goal_pct": round(100 * calories / goal) if goal else None,
     }
     return {"metrics": metrics}
 
@@ -94,6 +99,8 @@ Rules:
 - If protein_target_g / hydration_ml are present, state them verbatim as numbers
   (e.g. "{metrics.get('protein_target_g')} g protein", "{metrics.get('hydration_ml')} ml water").
 - If they are null, tell the athlete to add their body weight in the profile for personalised targets.
+- If calorie_goal_pct is present, say how much of the daily calorie-burn goal this session covered.
+- Tailor the advice to the athlete's fitness_goal when it is set.
 - Be specific to the activity type and intensity. No medical diagnoses.
 
 Respond with ONLY a JSON object, no markdown fences, with exactly these keys:
@@ -142,6 +149,41 @@ def _response_text(content: Any) -> str:
     if isinstance(content, list):  # multi-part content blocks
         return "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
     return str(content)
+
+
+# Goal-specific additions for the deterministic fallback advice (keys match the profile's goals).
+GOAL_ADVICE: dict[str, dict[str, str]] = {
+    "WEIGHT_LOSS": {
+        "summary": "For your weight-loss goal, consistency matters more than any single hard session.",
+        "diet": "For weight loss, keep a modest calorie deficit but don't skip the post-workout protein.",
+        "suggestion": "Add daily walking on top of planned workouts to raise total energy use without extra fatigue.",
+        "nutrition": "Fill half your plate with vegetables to stay full on fewer calories.",
+    },
+    "MUSCLE_GAIN": {
+        "summary": "For your muscle-gain goal, recovery and progressive overload drive results.",
+        "diet": "For muscle gain, eat in a small calorie surplus and spread protein evenly across meals.",
+        "suggestion": "Include 2-4 strength sessions a week that progressively add weight or reps.",
+        "nutrition": "Have a protein-rich snack before bed to support overnight muscle repair.",
+    },
+    "ENDURANCE": {
+        "summary": "For your endurance goal, build volume gradually and keep most sessions easy.",
+        "diet": "For endurance, carbohydrates are your main fuel: don't under-eat them on training days.",
+        "suggestion": "Keep about 80% of your weekly training at a conversational pace.",
+        "nutrition": "For sessions over 60-90 minutes, take 30-60 g of carbohydrate per hour during exercise.",
+    },
+    "FLEXIBILITY": {
+        "summary": "For your flexibility goal, short daily mobility work beats occasional long sessions.",
+        "diet": "Balanced meals and good hydration help connective tissue recover between sessions.",
+        "suggestion": "Add 10-15 minutes of stretching or yoga after workouts, when muscles are warm.",
+        "nutrition": "Include foods rich in vitamin C and collagen-supporting protein to help tissue repair.",
+    },
+    "GENERAL_FITNESS": {
+        "summary": "For general fitness, mixing cardio, strength and mobility gives the broadest benefits.",
+        "diet": "Aim for balanced meals built around protein, vegetables and whole grains.",
+        "suggestion": "Aim for 150 minutes of moderate activity a week plus two strength sessions.",
+        "nutrition": "Keep processed snacks occasional and prioritise whole foods.",
+    },
+}
 
 
 def _fallback_advice(metrics: dict[str, Any]) -> dict[str, Any]:
@@ -205,6 +247,22 @@ def _fallback_advice(metrics: dict[str, Any]) -> dict[str, Any]:
         "Choose whole-food protein sources such as eggs, dairy, fish, poultry, legumes or tofu.",
         "Pair carbohydrates with protein after training to restore glycogen and support repair.",
     ]
+
+    goal_pct = metrics.get("calorie_goal_pct")
+    if goal_pct is not None:
+        recommendation += (
+            f" This session covered {goal_pct}% of your daily goal of {metrics['daily_calorie_goal']} kcal burned."
+        )
+
+    goal_advice = GOAL_ADVICE.get(metrics.get("fitness_goal") or "")
+    if goal_advice:
+        recommendation += f" {goal_advice['summary']}"
+        diet = f"{diet} {goal_advice['diet']}"
+        suggestions.insert(0, goal_advice["suggestion"])
+        nutrition_tips.insert(0, goal_advice["nutrition"])
+    else:
+        improvements.append("Set a fitness goal in your profile so your coaching can be tailored to it.")
+
     return {
         "recommendation": recommendation,
         "diet_guidance": diet,

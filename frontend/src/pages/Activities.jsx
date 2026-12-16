@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import {
@@ -7,77 +7,103 @@ import {
   Button,
   CircularProgress,
   Dialog,
+  DialogActions,
   DialogContent,
+  DialogContentText,
+  DialogTitle,
   Grid,
-  IconButton,
   Snackbar,
   Stack,
   Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import CloseIcon from '@mui/icons-material/Close';
 import ActivityCard from '../components/ActivityCard';
-import RecommendationCard from '../components/RecommendationCard';
-import { getActivities, getErrorMessage, getRecommendationByActivity, getRecommendations } from '../services/api';
+import ActivityFormFields, { activityToForm, formToPayload } from '../components/ActivityFormFields';
+import CoachingDialog from '../components/CoachingDialog';
+import useActivityCoaching from '../hooks/useActivityCoaching';
+import { deleteActivity, getErrorMessage, updateActivity } from '../services/api';
+import { formatActivityType, formatDateTime } from '../utils/activity';
 
-const POLL_INTERVAL_MS = 5000;
+function EditActivityDialog({ activity, onClose, onSaved }) {
+  const [form, setForm] = useState(() => activityToForm(activity));
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleChange = (field, value) => {
+    setForm((f) => ({ ...f, [field]: value }));
+    setFieldErrors((e) => ({ ...e, [field]: undefined }));
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    const { payload, errors } = formToPayload(form);
+    setFieldErrors(errors);
+    if (!payload) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await updateActivity(activity.id, payload);
+      onSaved();
+    } catch (err) {
+      setError(getErrorMessage(err));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ component: 'form', onSubmit: handleSave }}>
+      <DialogTitle>Edit workout</DialogTitle>
+      <DialogContent>
+        <DialogContentText sx={{ mb: 2 }}>
+          Saving changes regenerates the coaching for this workout and updates your stats.
+        </DialogContentText>
+        {error && (
+          <Alert severity="error" sx={{ mb: 2 }}>
+            {error}
+          </Alert>
+        )}
+        <ActivityFormFields form={form} errors={fieldErrors} onChange={handleChange} />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={saving}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          variant="contained"
+          disabled={saving}
+          startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}
+        >
+          Save
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
 
 export default function Activities() {
   const navigate = useNavigate();
   const userId = useSelector((state) => state.auth.userId);
-  const [activities, setActivities] = useState([]);
-  const [statusByActivity, setStatusByActivity] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const { activities, statuses, loading, error, reload } = useActivityCoaching(userId);
   const [selected, setSelected] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
+  const refresh = useCallback(() => reload(false), [reload]);
 
-  const load = useCallback(
-    async (initial = false) => {
-      if (initial) setLoading(true);
-      try {
-        const [acts, recs] = await Promise.all([getActivities(), getRecommendations(userId)]);
-        setActivities(acts);
-        setStatusByActivity(Object.fromEntries(recs.map((r) => [r.activity_id, r.status])));
-        setError(null);
-      } catch (err) {
-        setError(getErrorMessage(err));
-      } finally {
-        if (initial) setLoading(false);
-      }
-    },
-    [userId],
-  );
-
-  useEffect(() => {
-    load(true);
-  }, [load]);
-
-  // Poll while any activity is still waiting for its recommendation.
-  const hasPending = useMemo(
-    () => activities.some((a) => !['READY', 'FAILED'].includes(statusByActivity[a.id])),
-    [activities, statusByActivity],
-  );
-  useEffect(() => {
-    if (!hasPending || error) return undefined;
-    const id = setInterval(() => load(false), POLL_INTERVAL_MS);
-    return () => clearInterval(id);
-  }, [hasPending, error, load]);
-
-  const handleOpen = async (activity) => {
-    const status = statusByActivity[activity.id];
-    if (status === 'FAILED') {
-      setNotice({ severity: 'error', text: 'Coaching failed for this workout. See Recommendations for details.' });
-      return;
-    }
-    if (status !== 'READY') {
-      setNotice({ severity: 'info', text: 'Your coach is still working on this one. It will be ready shortly.' });
-      return;
-    }
+  const handleDelete = async () => {
+    setBusy(true);
     try {
-      setSelected(await getRecommendationByActivity(activity.id));
+      await deleteActivity(deleting.id);
+      setNotice({ severity: 'success', text: 'Workout deleted' });
+      setDeleting(null);
+      reload(false);
     } catch (err) {
       setNotice({ severity: 'error', text: getErrorMessage(err) });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -95,7 +121,7 @@ export default function Activities() {
           severity="error"
           sx={{ mb: 2 }}
           action={
-            <Button color="inherit" size="small" onClick={() => load(true)}>
+            <Button color="inherit" size="small" onClick={() => reload(true)}>
               Retry
             </Button>
           }
@@ -121,23 +147,51 @@ export default function Activities() {
               <ActivityCard
                 activity={activity}
                 showStatus
-                status={statusByActivity[activity.id]}
-                onClick={() => handleOpen(activity)}
+                status={statuses[activity.id]}
+                onClick={() => setSelected(activity)}
+                onEdit={() => setEditing(activity)}
+                onDelete={() => setDeleting(activity)}
               />
             </Grid>
           ))}
         </Grid>
       )}
 
-      <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} maxWidth="md" fullWidth>
-        <IconButton
-          onClick={() => setSelected(null)}
-          aria-label="Close"
-          sx={{ position: 'absolute', right: 8, top: 8, zIndex: 1 }}
-        >
-          <CloseIcon />
-        </IconButton>
-        <DialogContent sx={{ p: 0 }}>{selected && <RecommendationCard recommendation={selected} />}</DialogContent>
+      <CoachingDialog
+        activity={selected}
+        status={selected ? statuses[selected.id] : undefined}
+        onClose={() => setSelected(null)}
+        onChanged={refresh}
+      />
+
+      {editing && (
+        <EditActivityDialog
+          activity={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            setNotice({ severity: 'success', text: 'Workout updated. Your coaching is being regenerated.' });
+            reload(false);
+          }}
+        />
+      )}
+
+      <Dialog open={Boolean(deleting)} onClose={() => !busy && setDeleting(null)}>
+        <DialogTitle>Delete this workout?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            {deleting &&
+              `${formatActivityType(deleting.type)} on ${formatDateTime(deleting.start_time)} and its coaching will be removed. Your stats and streak will be updated. This can't be undone.`}
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleting(null)} disabled={busy}>
+            Cancel
+          </Button>
+          <Button color="error" variant="contained" onClick={handleDelete} disabled={busy}>
+            Delete
+          </Button>
+        </DialogActions>
       </Dialog>
 
       <Snackbar

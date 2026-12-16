@@ -26,14 +26,30 @@ api.interceptors.request.use(async (config) => {
 export const getProfile = () => api.get('/users/me').then((r) => r.data);
 export const updateProfile = (data) => api.put('/users/profile', data).then((r) => r.data);
 
+/** The browser's IANA time zone, so streaks and periods use the user's own days. */
+export const userTimeZone = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+};
+
 export const getActivities = () => api.get('/activities').then((r) => r.data);
-export const getActivityStats = () => api.get('/activities/stats').then((r) => r.data);
+export const getActivityStats = (period = 'all') =>
+  api.get('/activities/stats', { params: { period, tz: userTimeZone() } }).then((r) => r.data);
 export const logActivity = (data) => api.post('/activities', data).then((r) => r.data);
+export const updateActivity = (activityId, data) =>
+  api.put(`/activities/${encodeURIComponent(activityId)}`, data).then((r) => r.data);
+export const deleteActivity = (activityId) => api.delete(`/activities/${encodeURIComponent(activityId)}`);
 
 export const getRecommendations = (userId) =>
   api.get(`/recommendations/user/${encodeURIComponent(userId)}`).then((r) => r.data);
 export const getRecommendationByActivity = (activityId) =>
   api.get(`/recommendations/activity/${encodeURIComponent(activityId)}`).then((r) => r.data);
+
+export const regenerateRecommendation = (activityId) =>
+  api.post(`/recommendations/activity/${encodeURIComponent(activityId)}/regenerate`).then((r) => r.data);
 
 export const queryKnowledge = (query, maxResults = 5, minScore = 0.5) =>
   api

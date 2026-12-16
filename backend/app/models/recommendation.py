@@ -46,6 +46,10 @@ class Recommendation(Base):
     suggestions: Mapped[Optional[list[Any]]] = mapped_column(JSONB, nullable=True)
     safety_tips: Mapped[Optional[list[Any]]] = mapped_column(JSONB, nullable=True)
     nutrition_tips: Mapped[Optional[list[Any]]] = mapped_column(JSONB, nullable=True)
+    # "llm" when Gemini wrote the advice, "fallback" for the generic metric-based advice.
+    advice_source: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    # Profile values the advice was generated with, so stale advice can be regenerated.
+    profile_snapshot: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB, nullable=True)
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

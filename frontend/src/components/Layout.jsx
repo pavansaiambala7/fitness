@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import {
+  Alert,
   AppBar,
   Avatar,
   Box,
@@ -26,7 +27,8 @@ import PersonIcon from '@mui/icons-material/Person';
 import LogoutIcon from '@mui/icons-material/Logout';
 import BoltIcon from '@mui/icons-material/Bolt';
 import keycloak from '../services/keycloak';
-import { logout, persistUserId } from '../store/authSlice';
+import { getErrorMessage, getProfile } from '../services/api';
+import { logout, persistUserId, profileFailed, setProfile } from '../store/authSlice';
 
 const DRAWER_WIDTH = 240;
 
@@ -43,6 +45,19 @@ export default function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const dispatch = useDispatch();
   const user = useSelector((state) => state.auth.user);
+  const profileError = useSelector((state) => state.auth.profileError);
+  const [retrying, setRetrying] = useState(false);
+
+  const retryProfile = async () => {
+    setRetrying(true);
+    try {
+      dispatch(setProfile(await getProfile()));
+    } catch (err) {
+      dispatch(profileFailed(getErrorMessage(err)));
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const handleLogout = () => {
     persistUserId(null);
@@ -136,6 +151,19 @@ export default function Layout() {
 
       <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 4 }, width: { md: `calc(100% - ${DRAWER_WIDTH}px)` } }}>
         <Toolbar sx={{ display: { md: 'none' } }} />
+        {profileError && (
+          <Alert
+            severity="error"
+            sx={{ mb: 3 }}
+            action={
+              <Button color="inherit" size="small" onClick={retryProfile} disabled={retrying}>
+                Retry
+              </Button>
+            }
+          >
+            We couldn&apos;t load your profile: {profileError}. Coaching may not be personalised until this is fixed.
+          </Alert>
+        )}
         <Outlet />
       </Box>
     </Box>

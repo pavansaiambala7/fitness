@@ -14,6 +14,10 @@ class RecommendationResponse(BaseModel):
     activity_id: uuid.UUID
     user_id: str
     activity_type: Optional[str] = None
+    # Details of the workout the advice is for.
+    activity_duration_minutes: Optional[int] = None
+    activity_calories_burned: Optional[int] = None
+    activity_start_time: Optional[datetime] = None
     status: RecommendationStatus
     recommendation: Optional[str] = None
     diet_guidance: Optional[str] = None
@@ -22,6 +26,8 @@ class RecommendationResponse(BaseModel):
     suggestions: Optional[list[Any]] = None
     safety_tips: Optional[list[Any]] = None
     nutrition_tips: Optional[list[Any]] = None
+    # "llm" (personalised by the AI coach) or "fallback" (generic, metric-based advice).
+    advice_source: Optional[str] = None
     attempt_count: int
     error_message: Optional[str] = None
     created_at: datetime
