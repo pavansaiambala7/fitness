@@ -2,8 +2,9 @@
 
 import logging
 from collections.abc import Generator
+from pathlib import Path
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import Connection, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
@@ -47,19 +48,10 @@ def ensure_pgvector_extension() -> None:
         conn.execute(text('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"'))
 
 
-def create_tables() -> None:
-    """Create all tables, holding an advisory lock so concurrent processes don't collide."""
-    import app.models  # noqa: F401  (registers every model on Base.metadata)
-
-    with engine.begin() as conn:
-        conn.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": _SCHEMA_LOCK_ID})
-        Base.metadata.create_all(bind=conn)
-    logger.info("Database schema is ready")
-
-
-# create_all() never alters existing tables, so columns added after the first release are
-# added here. Every statement must be idempotent.
-_COLUMN_MIGRATIONS = (
+# Databases created before Alembic was added were built by create_all() and patched by these
+# statements. They are run once on such a database to bring it up to the Alembic baseline
+# (revision 0001), which is then stamped instead of executed. Every statement is idempotent.
+_LEGACY_COLUMN_MIGRATIONS = (
     "ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS advice_source VARCHAR(20)",
     "ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS profile_snapshot JSONB",
     # Advice saved before advice_source existed: label the generic fallback advice, which
@@ -69,15 +61,40 @@ _COLUMN_MIGRATIONS = (
           AND recommendation ~ '^You completed [0-9]+ minutes of .+, burning [0-9]+ kcal \([0-9.]+ kcal/min\), which is (light|moderate|vigorous|extreme) intensity\.'""",
 )
 
+_BASELINE_REVISION = "0001"
+_ALEMBIC_INI = Path(__file__).resolve().parent.parent / "alembic.ini"
 
-def apply_column_migrations() -> None:
+
+def _alembic_config(connection: Connection):
+    from alembic.config import Config
+
+    config = Config(str(_ALEMBIC_INI))
+    config.attributes["connection"] = connection
+    return config
+
+
+def run_migrations() -> None:
+    """Bring the schema to the latest Alembic revision.
+
+    Holds an advisory lock so the API and the worker, which start together, never migrate
+    at the same time. A database built by the old create_all() bootstrap (tables present,
+    no alembic_version) is patched to the baseline and stamped rather than recreated.
+    """
+    from alembic import command
+
     with engine.begin() as conn:
         conn.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": _SCHEMA_LOCK_ID})
-        for statement in _COLUMN_MIGRATIONS:
-            conn.execute(text(statement))
+        tables = set(inspect(conn).get_table_names())
+        config = _alembic_config(conn)
+        if "alembic_version" not in tables and "users" in tables:
+            logger.info("Existing schema without Alembic history; stamping baseline %s", _BASELINE_REVISION)
+            for statement in _LEGACY_COLUMN_MIGRATIONS:
+                conn.execute(text(statement))
+            command.stamp(config, _BASELINE_REVISION)
+        command.upgrade(config, "head")
+    logger.info("Database schema is ready")
 
 
 def init_db() -> None:
     ensure_pgvector_extension()
-    create_tables()
-    apply_column_migrations()
+    run_migrations()
