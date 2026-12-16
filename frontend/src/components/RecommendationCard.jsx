@@ -1,8 +1,11 @@
 import {
   Alert,
   Box,
+  Button,
   Card,
   CardContent,
+  Chip,
+  CircularProgress,
   Divider,
   Grid,
   LinearProgress,
@@ -20,8 +23,9 @@ import LightbulbIcon from '@mui/icons-material/Lightbulb';
 import HealthAndSafetyIcon from '@mui/icons-material/HealthAndSafety';
 import EggIcon from '@mui/icons-material/Egg';
 import FiberManualRecordIcon from '@mui/icons-material/FiberManualRecord';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import { StatusBadge } from './ActivityCard';
-import { ActivityIcon, formatActivityType, formatDateTime } from '../utils/activity';
+import { ActivityIcon, formatActivityType, formatDateTime, formatNumber } from '../utils/activity';
 
 function TextSection({ icon, title, text, color }) {
   if (!text) return null;
@@ -64,7 +68,47 @@ function ListSection({ icon, title, items, color }) {
   );
 }
 
-export default function RecommendationCard({ recommendation: rec }) {
+function WorkoutDetails({ rec }) {
+  const parts = [];
+  if (rec.activity_start_time) parts.push(formatDateTime(rec.activity_start_time));
+  if (rec.activity_duration_minutes != null) parts.push(`${rec.activity_duration_minutes} min`);
+  if (rec.activity_calories_burned != null) parts.push(`${formatNumber(rec.activity_calories_burned)} kcal`);
+  return (
+    <>
+      {parts.length > 0 && (
+        <Typography variant="body2" color="text.secondary">
+          Workout: {parts.join(' · ')}
+        </Typography>
+      )}
+      <Typography variant="caption" color="text.secondary" component="div">
+        Coaching updated {formatDateTime(rec.updated_at || rec.created_at)}
+      </Typography>
+    </>
+  );
+}
+
+/**
+ * @param {object} props
+ * @param {object} props.recommendation  RecommendationResponse
+ * @param {Function} [props.onRegenerate]  retry failed coaching / regenerate advice
+ * @param {boolean} [props.regenerating]
+ */
+export default function RecommendationCard({ recommendation: rec, onRegenerate, regenerating = false }) {
+  const isFallback = rec.status === 'READY' && rec.advice_source === 'fallback';
+  const regenerateButton = (label, props = {}) =>
+    onRegenerate && (
+      <Button
+        size="small"
+        color="inherit"
+        startIcon={regenerating ? <CircularProgress size={14} color="inherit" /> : <RefreshIcon />}
+        disabled={regenerating}
+        onClick={onRegenerate}
+        {...props}
+      >
+        {label}
+      </Button>
+    );
+
   return (
     <Card>
       <CardContent>
@@ -72,10 +116,9 @@ export default function RecommendationCard({ recommendation: rec }) {
           <ActivityIcon type={rec.activity_type} color="primary" />
           <Box sx={{ flexGrow: 1 }}>
             <Typography variant="h6">{formatActivityType(rec.activity_type)}</Typography>
-            <Typography variant="caption" color="text.secondary">
-              {formatDateTime(rec.created_at)}
-            </Typography>
+            <WorkoutDetails rec={rec} />
           </Box>
+          {isFallback && <Chip size="small" variant="outlined" label="General advice" />}
           <StatusBadge status={rec.status} />
         </Stack>
 
@@ -90,8 +133,9 @@ export default function RecommendationCard({ recommendation: rec }) {
         )}
 
         {rec.status === 'FAILED' && (
-          <Alert severity="error" variant="outlined">
-            Coaching could not be generated after {rec.attempt_count} attempts.
+          <Alert severity="error" variant="outlined" action={regenerateButton('Retry')}>
+            Coaching could not be generated
+            {rec.attempt_count > 0 ? ` after ${rec.attempt_count} attempts.` : '.'}
             {rec.error_message && (
               <Typography variant="caption" component="div" sx={{ mt: 0.5, fontFamily: 'monospace' }}>
                 {rec.error_message}
@@ -102,6 +146,12 @@ export default function RecommendationCard({ recommendation: rec }) {
 
         {rec.status === 'READY' && (
           <Stack spacing={2.5}>
+            {isFallback && (
+              <Alert severity="info" variant="outlined" action={regenerateButton('Try again')}>
+                The AI coach was unavailable, so this is general advice based only on your workout numbers. It
+                isn&apos;t personalised.
+              </Alert>
+            )}
             {rec.recommendation && <Typography variant="body1">{rec.recommendation}</Typography>}
             <Divider />
             <Grid container spacing={2.5}>
@@ -124,6 +174,9 @@ export default function RecommendationCard({ recommendation: rec }) {
                 <ListSection icon={<EggIcon />} title="Nutrition tips" items={rec.nutrition_tips} color="#ffb74d" />
               </Grid>
             </Grid>
+            {!isFallback && onRegenerate && (
+              <Box sx={{ textAlign: 'right' }}>{regenerateButton('Regenerate advice', { color: 'primary' })}</Box>
+            )}
           </Stack>
         )}
       </CardContent>

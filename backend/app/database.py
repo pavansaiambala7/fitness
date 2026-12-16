@@ -57,6 +57,22 @@ def create_tables() -> None:
     logger.info("Database schema is ready")
 
 
+# create_all() never alters existing tables, so columns added after the first release are
+# added here. Every statement must be idempotent.
+_COLUMN_MIGRATIONS = (
+    "ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS advice_source VARCHAR(20)",
+    "ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS profile_snapshot JSONB",
+)
+
+
+def apply_column_migrations() -> None:
+    with engine.begin() as conn:
+        conn.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": _SCHEMA_LOCK_ID})
+        for statement in _COLUMN_MIGRATIONS:
+            conn.execute(text(statement))
+
+
 def init_db() -> None:
     ensure_pgvector_extension()
     create_tables()
+    apply_column_migrations()

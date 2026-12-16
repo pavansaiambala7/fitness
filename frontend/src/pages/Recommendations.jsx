@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { Alert, Box, Button, CircularProgress, Stack, Typography } from '@mui/material';
 import RecommendationCard from '../components/RecommendationCard';
-import { getErrorMessage, getRecommendations } from '../services/api';
+import { getErrorMessage, getRecommendations, regenerateRecommendation } from '../services/api';
 
 const POLL_INTERVAL_MS = 5000;
 
@@ -11,6 +11,7 @@ export default function Recommendations() {
   const [recommendations, setRecommendations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [regeneratingId, setRegeneratingId] = useState(null);
 
   const load = useCallback(
     async (initial = false) => {
@@ -30,6 +31,19 @@ export default function Recommendations() {
   useEffect(() => {
     load(true);
   }, [load]);
+
+  const handleRegenerate = async (rec) => {
+    setRegeneratingId(rec.activity_id);
+    try {
+      const updated = await regenerateRecommendation(rec.activity_id);
+      setRecommendations((list) => list.map((r) => (r.id === updated.id ? updated : r)));
+      setError(null);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setRegeneratingId(null);
+    }
+  };
 
   const hasPending = recommendations.some((r) => r.status === 'PENDING');
   useEffect(() => {
@@ -74,7 +88,12 @@ export default function Recommendations() {
       ) : (
         <Stack spacing={2}>
           {recommendations.map((rec) => (
-            <RecommendationCard key={rec.id} recommendation={rec} />
+            <RecommendationCard
+              key={rec.id}
+              recommendation={rec}
+              onRegenerate={() => handleRegenerate(rec)}
+              regenerating={regeneratingId === rec.activity_id}
+            />
           ))}
         </Stack>
       )}

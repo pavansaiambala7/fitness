@@ -4,7 +4,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material';
 import keycloak, { initKeycloak } from './services/keycloak';
 import { getErrorMessage, getProfile } from './services/api';
-import { authFailed, loginSuccess, persistUserId, setProfile, tokenRefreshed } from './store/authSlice';
+import { authFailed, loginSuccess, persistUserId, profileFailed, setProfile, tokenRefreshed } from './store/authSlice';
 import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
 import Dashboard from './pages/Dashboard';
@@ -52,7 +52,9 @@ export default function App() {
         try {
           dispatch(setProfile(await getProfile()));
         } catch (err) {
+          // Shown as a banner by Layout, so the user isn't left guessing.
           console.error('Failed to load profile:', getErrorMessage(err));
+          dispatch(profileFailed(getErrorMessage(err)));
         }
       })
       .catch((err) => {

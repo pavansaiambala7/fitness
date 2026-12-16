@@ -11,6 +11,7 @@ const initialState = {
   userId: localStorage.getItem(USER_ID_KEY) || null,
   user: null, // { name, email, username } from the token
   profile: null, // backend /api/users/me response
+  profileError: null, // why the profile could not be loaded at startup
   error: null,
 };
 
@@ -32,6 +33,10 @@ const authSlice = createSlice({
     },
     setProfile(state, action) {
       state.profile = action.payload;
+      state.profileError = null;
+    },
+    profileFailed(state, action) {
+      state.profileError = action.payload || 'Could not load your profile';
     },
     authFailed(state, action) {
       state.initialized = true;
@@ -54,5 +59,5 @@ export const persistUserId = (userId) => {
   else localStorage.removeItem(USER_ID_KEY);
 };
 
-export const { loginSuccess, tokenRefreshed, setProfile, authFailed, logout } = authSlice.actions;
+export const { loginSuccess, tokenRefreshed, setProfile, profileFailed, authFailed, logout } = authSlice.actions;
 export default authSlice.reducer;

@@ -51,7 +51,7 @@ FitTrack is a fitness tracking platform. You log workouts and get AI coaching fo
    - **retrieve_passages**: pgvector cosine search over the knowledge base.
    - **generate_advice**: Gemini, through LangChain, returning structured JSON. On any failure it falls back to deterministic advice built from the metrics.
    - **check_grounding**: verifies that the computed protein and hydration numbers appear in the advice.
-6. The recommendation is saved as `READY`. Failures retry up to 3 times, after which the recommendation is saved as `FAILED` with the error. Messages that can't be processed are dead-lettered to `activity.dlq`.
+6. The recommendation is saved as `READY`, with `advice_source` (`llm` or `fallback`) and the profile values it used. Editing the workout, changing weight / calorie goal / fitness goal, or pressing Retry/Regenerate moves it back to `PENDING` and queues a new event. Failures retry up to 3 times, after which the recommendation is saved as `FAILED` with the error. Messages that can't be processed are dead-lettered to `activity.dlq`.
 
 ## Tech Stack
 
@@ -128,14 +128,27 @@ Every endpoint except `/health` requires `Authorization: Bearer <access token>`.
 | GET    | `/api/users/{user_id}/validate`             | `{"valid": true/false}` (403 unless it is the caller)              |
 | POST   | `/api/activities`                           | Log an activity (activity and outbox event in one transaction)     |
 | GET    | `/api/activities`                           | The caller's activities, newest first                              |
-| GET    | `/api/activities/stats`                     | Totals, average kcal, current streak, most common type             |
+| GET    | `/api/activities/stats?period=&tz=`         | Totals, average kcal, streak, most common type, today vs calorie goal. `period` is `all`, `week` or `month` (with previous-period totals); `tz` is an IANA zone such as `Asia/Kolkata` used for days, streaks and periods |
 | GET    | `/api/activities/{activity_id}`             | One activity (403 if not owned)                                    |
+| PUT    | `/api/activities/{activity_id}`             | Edit an activity; its coaching is regenerated                      |
+| DELETE | `/api/activities/{activity_id}`             | Delete an activity and its coaching                                |
 | GET    | `/api/recommendations/user/{user_id}`       | The caller's recommendations, newest first (403 unless it is the caller) |
 | GET    | `/api/recommendations/activity/{activity_id}` | Recommendation for one owned activity                            |
+| POST   | `/api/recommendations/activity/{activity_id}/regenerate` | Retry failed coaching or regenerate advice (also recovers a workout that never got coaching) |
 | GET    | `/api/recommendations/rag/chunks`           | All knowledge chunks (embeddings not included)                     |
 | POST   | `/api/recommendations/rag/query`            | Semantic search `{query, max_results, min_score}`                  |
 | POST   | `/api/recommendations/rag/reindex`          | Rebuild the index from `knowledge/` (requires the `admin` realm role) |
 | GET    | `/api/recommendations/rag/stats`            | Chunk counts by category and source                                |
+
+## Tests
+
+The backend unit tests need no database, broker or AI model:
+
+```bash
+cd backend
+pip install -r requirements.txt pytest
+python -m pytest tests
+```
 
 ## Configuration
 

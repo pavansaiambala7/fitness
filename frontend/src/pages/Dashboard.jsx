@@ -1,38 +1,63 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
-import { Alert, Box, Button, CircularProgress, Grid, Stack, Typography } from '@mui/material';
+import {
+  Alert,
+  Box,
+  Button,
+  CircularProgress,
+  Grid,
+  Stack,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import StatsOverview from '../components/StatsOverview';
 import StreakDisplay from '../components/StreakDisplay';
+import CalorieGoalCard from '../components/CalorieGoalCard';
 import ActivityCard from '../components/ActivityCard';
-import { getActivities, getActivityStats, getErrorMessage } from '../services/api';
+import CoachingDialog from '../components/CoachingDialog';
+import useActivityCoaching from '../hooks/useActivityCoaching';
+import { getActivityStats, getErrorMessage } from '../services/api';
+
+const PERIODS = [
+  { value: 'week', label: 'This week' },
+  { value: 'month', label: 'This month' },
+  { value: 'all', label: 'All time' },
+];
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const user = useSelector((state) => state.auth.user);
+  const userId = useSelector((state) => state.auth.userId);
+  const { activities, statuses, loading: activitiesLoading, error: activitiesError, reload } = useActivityCoaching(userId);
+  const [period, setPeriod] = useState('week');
   const [stats, setStats] = useState(null);
-  const [recent, setRecent] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [statsLoading, setStatsLoading] = useState(true);
+  const [statsError, setStatsError] = useState(null);
+  const [selected, setSelected] = useState(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadStats = useCallback(async () => {
+    setStatsLoading(true);
+    setStatsError(null);
     try {
-      const [statsData, activities] = await Promise.all([getActivityStats(), getActivities()]);
-      setStats(statsData);
-      setRecent(activities.slice(0, 5));
+      setStats(await getActivityStats(period));
     } catch (err) {
-      setError(getErrorMessage(err));
+      setStatsError(getErrorMessage(err));
     } finally {
-      setLoading(false);
+      setStatsLoading(false);
     }
-  }, []);
+  }, [period]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    loadStats();
+  }, [loadStats]);
+
+  const refresh = useCallback(() => reload(false), [reload]);
+  const recent = activities.slice(0, 5);
+  const error = statsError || activitiesError;
+  const loading = (statsLoading && !stats) || activitiesLoading;
 
   return (
     <Box>
@@ -57,7 +82,14 @@ export default function Dashboard() {
           severity="error"
           sx={{ mb: 3 }}
           action={
-            <Button color="inherit" size="small" onClick={load}>
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => {
+                loadStats();
+                reload(true);
+              }}
+            >
               Retry
             </Button>
           }
@@ -73,12 +105,28 @@ export default function Dashboard() {
       ) : (
         stats && (
           <Stack spacing={3}>
-            <Grid container spacing={2}>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={period}
+              onChange={(_e, value) => value && setPeriod(value)}
+              aria-label="Stats period"
+            >
+              {PERIODS.map((p) => (
+                <ToggleButton key={p.value} value={p.value}>
+                  {p.label}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+            <Grid container spacing={2} sx={{ opacity: statsLoading ? 0.6 : 1 }}>
               <Grid item xs={12} lg={8}>
                 <StatsOverview stats={stats} />
               </Grid>
-              <Grid item xs={12} lg={4}>
-                <StreakDisplay streak={stats.current_streak} />
+              <Grid item xs={12} sm={6} lg={4}>
+                <Stack spacing={2} sx={{ height: '100%' }}>
+                  <StreakDisplay streak={stats.current_streak} />
+                  <CalorieGoalCard burned={stats.today_calories_burned} goal={stats.daily_calorie_goal} />
+                </Stack>
               </Grid>
             </Grid>
 
@@ -99,7 +147,12 @@ export default function Dashboard() {
                 <Grid container spacing={2}>
                   {recent.map((activity) => (
                     <Grid item xs={12} md={6} xl={4} key={activity.id}>
-                      <ActivityCard activity={activity} />
+                      <ActivityCard
+                        activity={activity}
+                        showStatus
+                        status={statuses[activity.id]}
+                        onClick={() => setSelected(activity)}
+                      />
                     </Grid>
                   ))}
                 </Grid>
@@ -108,6 +161,13 @@ export default function Dashboard() {
           </Stack>
         )
       )}
+
+      <CoachingDialog
+        activity={selected}
+        status={selected ? statuses[selected.id] : undefined}
+        onClose={() => setSelected(null)}
+        onChanged={refresh}
+      />
     </Box>
   );
 }

@@ -52,6 +52,19 @@ def _find_or_create_pending(db: Session, activity: Activity) -> Recommendation:
     return rec
 
 
+def _mark_failed(db: Session, activity: Activity, message: str) -> None:
+    """Record a FAILED recommendation for an activity whose event can't be processed."""
+    try:
+        rec = _find_or_create_pending(db, activity)
+        if rec.status != RecommendationStatus.READY:
+            rec.status = RecommendationStatus.FAILED
+            rec.error_message = message
+            db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Could not record FAILED recommendation for activity %s", activity.id)
+
+
 def _profile_dict(user: User | None) -> dict[str, Any]:
     if user is None:
         return {}
@@ -104,10 +117,14 @@ def process_activity_event(message_body: bytes | str) -> Outcome:
         with SessionLocal() as db:
             activity = db.get(Activity, activity_id)
             if activity is None:
-                logger.error("Activity %s does not exist; rejecting event", activity_id)
-                return Outcome.REJECT
+                # The workout was deleted after it was logged: nothing to coach, nothing to show.
+                logger.info("Activity %s no longer exists; dropping event", activity_id)
+                return Outcome.ACK
             if activity.user_id != payload["user_id"]:
                 logger.error("Event user does not own activity %s; rejecting event", activity_id)
+                # Record the failure on the real owner's row so the workout doesn't show
+                # "pending" forever; the owner can retry from the UI.
+                _mark_failed(db, activity, "Rejected event: user does not own this activity")
                 return Outcome.REJECT
 
             # 2. Idempotency: a finished recommendation is never regenerated.
@@ -140,6 +157,8 @@ def process_activity_event(message_body: bytes | str) -> Outcome:
             # 6. Persist and mark READY.
             for field in ADVICE_TEXT_FIELDS + ADVICE_LIST_FIELDS:
                 setattr(rec, field, advice.get(field))
+            rec.advice_source = result.get("advice_source")
+            rec.profile_snapshot = state["user_profile"]
             rec.status = RecommendationStatus.READY
             rec.error_message = None
             db.commit()

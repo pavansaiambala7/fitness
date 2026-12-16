@@ -1,7 +1,7 @@
 """Recommendation and knowledge-base (RAG) endpoints."""
 
 import uuid
-from typing import Any
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
@@ -13,7 +13,7 @@ from app.config import settings
 from app.database import get_db
 from app.models.activity import Activity
 from app.models.knowledge import KnowledgeChunk
-from app.models.recommendation import Recommendation
+from app.models.recommendation import Recommendation, RecommendationStatus
 from app.schemas.recommendation import (
     ChunkResponse,
     RagQueryRequest,
@@ -22,15 +22,32 @@ from app.schemas.recommendation import (
     RecommendationResponse,
     ReindexResponse,
 )
+from app.services.coaching_queue import queue_regeneration
 from app.services.rag_service import rag_service
 
 router = APIRouter(prefix="/api/recommendations", tags=["recommendations"])
 
 
-def _to_response(rec: Recommendation, activity_type: Any) -> RecommendationResponse:
+# A PENDING recommendation updated more recently than this is still being worked on.
+REGENERATE_COOLDOWN = timedelta(minutes=2)
+
+
+def _to_response(rec: Recommendation, activity: Activity) -> RecommendationResponse:
     response = RecommendationResponse.model_validate(rec)
-    response.activity_type = getattr(activity_type, "value", activity_type)
+    response.activity_type = getattr(activity.type, "value", activity.type)
+    response.activity_duration_minutes = activity.duration_minutes
+    response.activity_calories_burned = activity.calories_burned
+    response.activity_start_time = activity.start_time
     return response
+
+
+def _get_owned_activity(db: Session, activity_id: uuid.UUID, user_id: str) -> Activity:
+    activity = db.get(Activity, activity_id)
+    if activity is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Activity not found")
+    if activity.user_id != user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only access your own activities")
+    return activity
 
 
 @router.get("/user/{user_id}", response_model=list[RecommendationResponse])
@@ -42,12 +59,12 @@ def get_user_recommendations(
     if user_id != current_user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only access your own recommendations")
     stmt = (
-        select(Recommendation, Activity.type)
+        select(Recommendation, Activity)
         .join(Activity, Activity.id == Recommendation.activity_id)
         .where(Recommendation.user_id == current_user_id, Activity.user_id == current_user_id)
         .order_by(Recommendation.created_at.desc())
     )
-    return [_to_response(rec, activity_type) for rec, activity_type in db.execute(stmt)]
+    return [_to_response(rec, activity) for rec, activity in db.execute(stmt)]
 
 
 @router.get("/activity/{activity_id}", response_model=RecommendationResponse)
@@ -56,12 +73,7 @@ def get_activity_recommendation(
     current_user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ) -> RecommendationResponse:
-    activity = db.get(Activity, activity_id)
-    if activity is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Activity not found")
-    if activity.user_id != current_user_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only access your own activities")
-
+    activity = _get_owned_activity(db, activity_id, current_user_id)
     rec = db.scalar(
         select(Recommendation).where(
             Recommendation.activity_id == activity_id,
@@ -70,7 +82,32 @@ def get_activity_recommendation(
     )
     if rec is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recommendation not generated yet")
-    return _to_response(rec, activity.type)
+    return _to_response(rec, activity)
+
+
+@router.post("/activity/{activity_id}/regenerate", response_model=RecommendationResponse)
+def regenerate_activity_recommendation(
+    activity_id: uuid.UUID,
+    current_user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> RecommendationResponse:
+    """Retry failed coaching, or regenerate stale/generic advice, for one owned activity.
+
+    Also recovers a workout that never got a recommendation row (e.g. its event was dead-lettered).
+    """
+    activity = _get_owned_activity(db, activity_id, current_user_id)
+    rec = db.scalar(select(Recommendation).where(Recommendation.activity_id == activity_id))
+    if rec is not None and rec.status == RecommendationStatus.PENDING:
+        updated = rec.updated_at or rec.created_at
+        if updated and datetime.now(timezone.utc) - updated < REGENERATE_COOLDOWN:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Coaching for this workout is already being generated",
+            )
+    rec = queue_regeneration(db, activity, reason="manual")
+    db.commit()
+    db.refresh(rec)
+    return _to_response(rec, activity)
 
 
 # ---------------------------------------------------------------------------

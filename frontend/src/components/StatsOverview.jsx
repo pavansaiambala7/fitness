@@ -26,6 +26,17 @@ function StatTile({ icon, label, value, caption, color }) {
   );
 }
 
+const PERIOD_NAMES = { week: 'last week', month: 'last month' };
+
+/** "+3 vs last week" style comparison, or the fallback caption for all-time stats. */
+function compare(stats, key, unit, fallback) {
+  const previous = stats.previous_period;
+  if (!previous) return fallback;
+  const diff = stats[key] - previous[key];
+  const sign = diff > 0 ? '+' : diff < 0 ? '−' : '±';
+  return `${sign}${formatNumber(Math.abs(diff))}${unit} vs ${PERIOD_NAMES[stats.period] || 'previous'}`;
+}
+
 export default function StatsOverview({ stats }) {
   return (
     <Grid container spacing={2}>
@@ -34,7 +45,12 @@ export default function StatsOverview({ stats }) {
           icon={<FitnessCenterIcon />}
           label="Total workouts"
           value={formatNumber(stats.total_activities)}
-          caption={stats.most_common_type ? `Mostly ${formatActivityType(stats.most_common_type)}` : undefined}
+          caption={compare(
+            stats,
+            'total_activities',
+            '',
+            stats.most_common_type ? `Mostly ${formatActivityType(stats.most_common_type)}` : undefined,
+          )}
           color="primary.main"
         />
       </Grid>
@@ -43,7 +59,7 @@ export default function StatsOverview({ stats }) {
           icon={<LocalFireDepartmentIcon />}
           label="Total calories"
           value={formatNumber(stats.total_calories_burned)}
-          caption="kcal burned"
+          caption={compare(stats, 'total_calories_burned', ' kcal', 'kcal burned')}
           color="secondary.main"
         />
       </Grid>
@@ -61,7 +77,7 @@ export default function StatsOverview({ stats }) {
           icon={<TimerIcon />}
           label="Time trained"
           value={formatNumber(stats.total_duration_minutes)}
-          caption="minutes"
+          caption={compare(stats, 'total_duration_minutes', ' min', 'minutes')}
           color="#ab47bc"
         />
       </Grid>
