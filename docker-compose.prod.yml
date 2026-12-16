@@ -1,0 +1,224 @@
+# Production stack. Run on the server with:
+#
+#   cp .env.production.example .env   # then fill in every value
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Differences from docker-compose.yml (local development):
+#   * Caddy terminates HTTPS (Let's Encrypt) and is the only service with host ports (80, 443).
+#   * Keycloak runs in production mode (`start`) behind the proxy.
+#   * No default passwords: every secret must be set in .env, or compose refuses to start.
+#   * Every service restarts automatically and has a memory limit.
+# See DEPLOY.md for the full checklist.
+
+name: fitness-app
+
+x-backend-env: &backend-env
+  FITNESS_DATABASE_URL: postgresql://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-fitness_db}
+  FITNESS_KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/fitness-oauth2/protocol/openid-connect/certs
+  # Must equal the `iss` claim in tokens, i.e. the public Keycloak URL. If it is wrong, every request gets a 401.
+  FITNESS_KEYCLOAK_ISSUER: https://${AUTH_DOMAIN:?set AUTH_DOMAIN in .env}/realms/fitness-oauth2
+  FITNESS_KEYCLOAK_AUDIENCE: account
+  FITNESS_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:?set RABBITMQ_DEFAULT_USER in .env}:${RABBITMQ_DEFAULT_PASS:?set RABBITMQ_DEFAULT_PASS in .env}@rabbitmq:5672/
+  FITNESS_RABBITMQ_EXCHANGE: fitness.events
+  FITNESS_RABBITMQ_ROUTING_KEY: activity.created
+  FITNESS_GEMINI_API_KEY: ${FITNESS_GEMINI_API_KEY:?set FITNESS_GEMINI_API_KEY in .env}
+  FITNESS_GEMINI_MODEL: ${FITNESS_GEMINI_MODEL:-gemini-3.5-flash-lite}
+  FITNESS_KNOWLEDGE_BASE_PATH: /app/knowledge
+  FITNESS_CORS_ORIGINS: '["https://${APP_DOMAIN:?set APP_DOMAIN in .env}"]'
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: fitness-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      AUTH_DOMAIN: ${AUTH_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - frontend
+      - keycloak
+    mem_limit: 256m
+    logging: *logging
+    networks:
+      - fitness-network
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: fitness-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-fitness_db}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 1g
+    logging: *logging
+    networks:
+      - fitness-network
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: fitness-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    mem_limit: 512m
+    logging: *logging
+    networks:
+      - fitness-network
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    container_name: fitness-keycloak
+    restart: unless-stopped
+    command: ["start", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: ${POSTGRES_USER}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      # HTTPS ends at Caddy; Keycloak speaks plain HTTP on the private network only.
+      KC_HOSTNAME: https://${AUTH_DOMAIN}
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      # Only used to create the first admin account. Change it in the console afterwards if you like.
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:?set KEYCLOAK_ADMIN in .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+      # Substituted into keycloak/realm-fitness.json (rootUrl, redirect URIs, web origins).
+      FITNESS_APP_URL: https://${APP_DOMAIN}
+      JAVA_OPTS_KC_HEAP: -XX:MaxRAMPercentage=70
+    volumes:
+      - ./keycloak/realm-fitness.json:/opt/keycloak/data/import/realm-fitness.json:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 1536m
+    logging: *logging
+    networks:
+      - fitness-network
+
+  backend:
+    build: ./backend
+    image: fitness-app-backend
+    container_name: fitness-backend
+    restart: unless-stopped
+    # The image runs a single uvicorn process on purpose: the outbox relay lives in the API
+    # process, and several processes would publish duplicate events. Do not add --workers.
+    environment: *backend-env
+    volumes:
+      - ./knowledge:/app/knowledge:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 180s
+    mem_limit: 1536m
+    logging: *logging
+    networks:
+      - fitness-network
+
+  worker:
+    build: ./backend
+    image: fitness-app-backend
+    container_name: fitness-worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker.consumer"]
+    environment: *backend-env
+    volumes:
+      - ./knowledge:/app/knowledge:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      # Same image as the backend; waiting for it also means the image is built and the
+      # schema migrations have run.
+      backend:
+        condition: service_healthy
+    mem_limit: 1536m
+    logging: *logging
+    networks:
+      - fitness-network
+
+  nginx:
+    image: nginx:alpine
+    container_name: fitness-nginx
+    restart: unless-stopped
+    volumes:
+      - ./backend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 128m
+    logging: *logging
+    networks:
+      - fitness-network
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Baked into the JavaScript bundle at build time.
+        VITE_KEYCLOAK_URL: https://${AUTH_DOMAIN}
+    container_name: fitness-frontend
+    restart: unless-stopped
+    depends_on:
+      nginx:
+        condition: service_healthy
+    mem_limit: 128m
+    logging: *logging
+    networks:
+      - fitness-network
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  fitness-network:
+    driver: bridge

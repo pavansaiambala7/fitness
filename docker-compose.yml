@@ -9,15 +9,15 @@ x-backend-env: &backend-env
   FITNESS_RABBITMQ_EXCHANGE: fitness.events
   FITNESS_RABBITMQ_ROUTING_KEY: activity.created
   FITNESS_GEMINI_API_KEY: ${FITNESS_GEMINI_API_KEY:-}
-  FITNESS_GEMINI_MODEL: ${FITNESS_GEMINI_MODEL:-gemini-1.5-flash}
+  FITNESS_GEMINI_MODEL: ${FITNESS_GEMINI_MODEL:-gemini-3.5-flash-lite}
   FITNESS_KNOWLEDGE_BASE_PATH: /app/knowledge
   FITNESS_CORS_ORIGINS: '["http://localhost:5173"]'
-  HF_HOME: /cache/huggingface
 
 services:
   postgres:
     image: pgvector/pgvector:pg16
     container_name: fitness-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-fitness}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fitness123}
@@ -38,6 +38,7 @@ services:
   rabbitmq:
     image: rabbitmq:3-management
     container_name: fitness-rabbitmq
+    restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-guest}
@@ -56,16 +57,20 @@ services:
       - fitness-network
 
   keycloak:
-    image: quay.io/keycloak/keycloak:24.0
+    image: quay.io/keycloak/keycloak:26.4
     container_name: fitness-keycloak
+    restart: unless-stopped
+    # Development mode. docker-compose.prod.yml runs `start` (production mode) behind HTTPS.
     command: ["start-dev", "--import-realm"]
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
       KC_DB_USERNAME: ${POSTGRES_USER:-fitness}
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD:-fitness123}
-      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      # Substituted into keycloak/realm-fitness.json (redirect URIs and web origins).
+      FITNESS_APP_URL: http://localhost:5173
     ports:
       - "8181:8080"
     volumes:
@@ -80,12 +85,12 @@ services:
     build: ./backend
     image: fitness-app-backend
     container_name: fitness-backend
+    restart: unless-stopped
     environment: *backend-env
     ports:
       - "8080:8080"
     volumes:
       - ./knowledge:/app/knowledge:ro
-      - hf-cache:/cache/huggingface
     depends_on:
       postgres:
         condition: service_healthy
@@ -96,8 +101,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-      # First boot downloads the embedding model and indexes the knowledge base.
-      start_period: 300s
+      # First boot indexes the knowledge base (the embedding model is baked into the image).
+      start_period: 180s
     networks:
       - fitness-network
 
@@ -109,7 +114,6 @@ services:
     environment: *backend-env
     volumes:
       - ./knowledge:/app/knowledge:ro
-      - hf-cache:/cache/huggingface
     depends_on:
       postgres:
         condition: service_healthy
@@ -122,6 +126,7 @@ services:
   nginx:
     image: nginx:alpine
     container_name: fitness-nginx
+    restart: unless-stopped
     ports:
       - "80:8080"
     volumes:
@@ -138,8 +143,12 @@ services:
       - fitness-network
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_KEYCLOAK_URL: http://localhost:8181
     container_name: fitness-frontend
+    restart: unless-stopped
     ports:
       - "5173:5173"
     depends_on:
@@ -151,7 +160,6 @@ services:
 volumes:
   postgres-data:
   rabbitmq-data:
-  hf-cache:
 
 networks:
   fitness-network:
