@@ -40,7 +40,7 @@ class Settings(BaseSettings):
 
     # LLM
     gemini_api_key: Optional[str] = None
-    gemini_model: str = "gemini-1.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
 
     # RAG
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"

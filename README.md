@@ -58,7 +58,7 @@ FitTrack is a fitness tracking platform. You log workouts and get AI coaching fo
 | Layer          | Technology                                                                 |
 | -------------- | -------------------------------------------------------------------------- |
 | Frontend       | React 18, Vite, React Router v6, Material UI v5, Redux Toolkit, Axios      |
-| Authentication | Keycloak 24 (OAuth2 + PKCE S256), `keycloak-js`, RS256 JWT validated via JWKS |
+| Authentication | Keycloak 26 (OAuth2 + PKCE S256), `keycloak-js`, RS256 JWT validated via JWKS |
 | API            | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2                             |
 | Messaging      | RabbitMQ 3 (topic exchange, DLQ), `aio-pika`, transactional outbox         |
 | AI             | LangGraph, LangChain + Google Gemini, sentence-transformers (`all-MiniLM-L6-v2`) |
@@ -79,7 +79,9 @@ cp .env.example .env
 docker compose up --build
 ```
 
-The first start takes a few minutes, because the backend downloads the embedding model (cached in the `hf-cache` volume) and indexes the knowledge base.
+The first build takes a few minutes, because the embedding model is downloaded and baked into the backend image. The first start then migrates the database (Alembic) and indexes the knowledge base.
+
+To run it on a real server with HTTPS, see **[DEPLOY.md](DEPLOY.md)**.
 
 | Service             | URL                                  |
 | ------------------- | ------------------------------------ |
@@ -162,7 +164,7 @@ The backend reads environment variables with the `FITNESS_` prefix (see [backend
 | `FITNESS_KEYCLOAK_AUDIENCE`  | `account`                                            |
 | `FITNESS_RABBITMQ_URL`       | `amqp://guest:guest@rabbitmq:5672/`                  |
 | `FITNESS_GEMINI_API_KEY`     | *(unset: the worker uses deterministic fallback advice)* |
-| `FITNESS_GEMINI_MODEL`       | `gemini-1.5-flash`                                   |
+| `FITNESS_GEMINI_MODEL`       | `gemini-3.5-flash-lite`                              |
 | `FITNESS_EMBEDDING_MODEL`    | `sentence-transformers/all-MiniLM-L6-v2` (384-d)     |
 | `FITNESS_KNOWLEDGE_BASE_PATH`| `./knowledge`                                        |
 | `FITNESS_CORS_ORIGINS`       | `["http://localhost:5173"]`                          |
@@ -175,7 +177,7 @@ fitness-app/
 │   ├── app/
 │   │   ├── main.py              # FastAPI app, lifespan (schema, model warm-up, KB seed, outbox relay)
 │   │   ├── config.py            # Pydantic settings (FITNESS_ prefix)
-│   │   ├── database.py          # engine, sessions, extensions + schema bootstrap
+│   │   ├── database.py          # engine, sessions, extensions + Alembic migrations on startup
 │   │   ├── auth.py              # Keycloak JWKS cache + RS256 validation
 │   │   ├── models/              # User, Activity, Recommendation, OutboxEvent, KnowledgeChunk
 │   │   ├── schemas/             # Pydantic v2 request/response models
@@ -183,7 +185,9 @@ fitness-app/
 │   │   ├── services/            # activity_service, rag_service, coaching_graph, outbox_publisher
 │   │   └── worker/consumer.py   # RabbitMQ consumer (python -m app.worker.consumer)
 │   ├── Dockerfile
-│   ├── requirements.txt
+│   ├── migrations/              # Alembic migrations (alembic.ini next to them)
+│   ├── requirements.in          # direct dependencies (edit this)
+│   ├── requirements.txt         # pinned lock installed by the Dockerfile
 │   └── nginx.conf               # API gateway config
 ├── frontend/
 │   ├── src/
@@ -201,8 +205,12 @@ fitness-app/
 │   └── diet/                    # macronutrients, hydration-guide, pre-post-workout-nutrition
 ├── keycloak/realm-fitness.json  # realm + PKCE client, imported on first boot
 ├── docker/postgres/init.sql     # creates the keycloak database
-├── docker-compose.yml
+├── deploy/                      # Caddyfile, backup and health-check scripts
+├── docker-compose.yml           # local development
+├── docker-compose.prod.yml      # production (HTTPS, no public internal ports)
 ├── .env.example
+├── .env.production.example
+├── DEPLOY.md
 └── README.md
 ```
 

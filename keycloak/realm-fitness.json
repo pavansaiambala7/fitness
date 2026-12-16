@@ -30,10 +30,10 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "rootUrl": "http://localhost:5173",
+      "rootUrl": "${FITNESS_APP_URL:http://localhost:5173}",
       "baseUrl": "/",
-      "redirectUris": ["http://localhost:5173/*"],
-      "webOrigins": ["http://localhost:5173"],
+      "redirectUris": ["${FITNESS_APP_URL:http://localhost:5173}/*"],
+      "webOrigins": ["${FITNESS_APP_URL:http://localhost:5173}"],
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "+"

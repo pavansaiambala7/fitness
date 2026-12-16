@@ -1,0 +1,39 @@
+# Caddy: HTTPS for both hostnames with automatic Let's Encrypt certificates.
+# Caddy redirects HTTP (80) to HTTPS (443) on its own. APP_DOMAIN, AUTH_DOMAIN and
+# ACME_EMAIL come from .env through docker-compose.prod.yml.
+{
+	email {$ACME_EMAIL}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+# The web app. The frontend container serves the SPA and forwards /api to the gateway.
+{$APP_DOMAIN} {
+	import security_headers
+	header X-Frame-Options "DENY"
+	encode zstd gzip
+	reverse_proxy frontend:5173
+}
+
+# Keycloak. Caddy sends X-Forwarded-* headers, which Keycloak trusts (KC_PROXY_HEADERS=xforwarded).
+{$AUTH_DOMAIN} {
+	import security_headers
+
+	# Keycloak's metrics and health endpoints live on the management port (9000), which is
+	# not proxied. To keep the admin console off the public internet, uncomment and set
+	# your own IP address:
+	# @admin {
+	# 	path /admin/*
+	# 	not remote_ip 203.0.113.10
+	# }
+	# respond @admin 403
+
+	reverse_proxy keycloak:8080
+}
